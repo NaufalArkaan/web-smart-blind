@@ -178,17 +178,23 @@ export default function DeviceMonitoringPage() {
             <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 sm:text-xs">
               Buzzer
             </span>
-            {selectedDevice.last_buzzer_active ? (
+            {selectedDeviceOnline && selectedDevice.last_buzzer_active ? (
               <Volume2 className="h-4 w-4 text-red-600" />
             ) : (
               <VolumeX className="h-4 w-4 text-slate-400" />
             )}
           </div>
           <p className="mt-2.5 text-lg font-bold text-slate-900 sm:text-2xl">
-            {selectedDevice.last_buzzer_active ? "Aktif" : "Siaga"}
+            {!selectedDeviceOnline
+              ? "Offline"
+              : selectedDevice.last_buzzer_active
+              ? "Aktif"
+              : "Siaga"}
           </p>
           <p className="mt-1 text-[11px] text-slate-500 sm:text-xs">
-            Peringatan lokal
+            {!selectedDeviceOnline
+              ? `Terakhir: ${selectedDevice.last_buzzer_active ? "Aktif" : "Siaga"}`
+              : "Peringatan lokal (GPIO 17)"}
           </p>
         </div>
       </div>

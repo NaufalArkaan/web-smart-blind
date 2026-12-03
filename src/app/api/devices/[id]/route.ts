@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { isSupabasePublicConfigured } from "@/lib/supabase/env";
-import { updateDeviceSchema } from "@/lib/iot/validation";
+import { updateDeviceSchema, uuidSchema } from "@/lib/iot/validation";
 
 export async function PATCH(
   request: NextRequest,
@@ -15,6 +15,13 @@ export async function PATCH(
   }
 
   const { id } = await context.params;
+  if (!uuidSchema.safeParse(id).success) {
+    return NextResponse.json(
+      { error: "Format ID perangkat tidak valid." },
+      { status: 400 }
+    );
+  }
+
   const supabase = await createServerSupabaseClient();
   const {
     data: { user },
@@ -34,7 +41,10 @@ export async function PATCH(
   const parsed = updateDeviceSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
-      { error: "Nama perangkat tidak valid.", details: parsed.error.flatten().fieldErrors },
+      {
+        error: "Nama perangkat tidak valid.",
+        details: parsed.error.flatten().fieldErrors,
+      },
       { status: 422 }
     );
   }
@@ -75,6 +85,13 @@ export async function DELETE(
   }
 
   const { id } = await context.params;
+  if (!uuidSchema.safeParse(id).success) {
+    return NextResponse.json(
+      { error: "Format ID perangkat tidak valid." },
+      { status: 400 }
+    );
+  }
+
   const supabase = await createServerSupabaseClient();
   const {
     data: { user },
@@ -84,16 +101,25 @@ export async function DELETE(
     return NextResponse.json({ error: "Autentikasi diperlukan." }, { status: 401 });
   }
 
-  const { error } = await supabase
+  const { data: deleted, error } = await supabase
     .from("devices")
     .delete()
     .eq("id", id)
-    .eq("user_id", user.id);
+    .eq("user_id", user.id)
+    .select("id")
+    .maybeSingle();
 
   if (error) {
     return NextResponse.json(
       { error: `Gagal menghapus perangkat: ${error.message}` },
       { status: 500 }
+    );
+  }
+
+  if (!deleted) {
+    return NextResponse.json(
+      { error: "Perangkat tidak ditemukan atau bukan milik akun ini." },
+      { status: 404 }
     );
   }
 

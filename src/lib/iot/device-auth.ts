@@ -4,14 +4,18 @@ import {
   extractDeviceKeyFromRequest,
   verifyDeviceApiKey,
 } from "@/lib/iot/security";
-import type { DeviceSettings, ObstacleLevel, SensorStatus, WifiStatus } from "@/types/database";
+import type {
+  DeviceSettings,
+  ObstacleLevel,
+  SensorStatus,
+  WifiStatus,
+} from "@/types/database";
 
 export interface AuthenticatedDeviceRecord {
   id: string;
   user_id: string;
   device_code: string;
   name: string;
-  api_key_hash: string;
   firmware_version: string | null;
   is_online: boolean;
   wifi_status: WifiStatus;
@@ -20,6 +24,7 @@ export interface AuthenticatedDeviceRecord {
   last_buzzer_active: boolean;
   last_obstacle_level: ObstacleLevel;
   last_seen_at: string | null;
+  last_reading_saved_at: string | null;
   settings: DeviceSettings | null;
 }
 
@@ -34,6 +39,9 @@ export type DeviceAuthResult =
       status: number;
       error: string;
     };
+
+const INVALID_CREDENTIALS_ERROR =
+  "Kredensial perangkat (device_id atau device key) tidak valid.";
 
 export async function authenticateEsp32Device(
   headers: Headers,
@@ -63,7 +71,7 @@ export async function authenticateEsp32Device(
   const { data: device, error: deviceError } = await admin
     .from("devices")
     .select(
-      "id, user_id, device_code, name, api_key_hash, firmware_version, is_online, wifi_status, last_distance_cm, last_sensor_status, last_buzzer_active, last_obstacle_level, last_seen_at"
+      "id, user_id, device_code, name, api_key_hash, firmware_version, is_online, wifi_status, last_distance_cm, last_sensor_status, last_buzzer_active, last_obstacle_level, last_seen_at, last_reading_saved_at"
     )
     .eq("device_code", deviceCode)
     .maybeSingle();
@@ -76,19 +84,35 @@ export async function authenticateEsp32Device(
     };
   }
 
+  // Gunakan status 401 generik untuk mencegah enumerasi device_code
   if (!device) {
     return {
       ok: false,
-      status: 404,
-      error: `Perangkat dengan device_id '${deviceCode}' belum terdaftar.`,
+      status: 401,
+      error: INVALID_CREDENTIALS_ERROR,
     };
   }
 
-  if (!verifyDeviceApiKey(plainKey, device.api_key_hash)) {
+  // Prioritaskan tabel server-only device_credentials (migrasi 002),
+  // dengan fallback ke devices.api_key_hash jika migrasi 002 belum dijalankan.
+  let storedHash: string | null = null;
+  const { data: cred, error: credError } = await admin
+    .from("device_credentials")
+    .select("api_key_hash")
+    .eq("device_id", device.id)
+    .maybeSingle();
+
+  if (!credError && cred?.api_key_hash) {
+    storedHash = cred.api_key_hash;
+  } else if (device.api_key_hash) {
+    storedHash = device.api_key_hash;
+  }
+
+  if (!storedHash || !verifyDeviceApiKey(plainKey, storedHash)) {
     return {
       ok: false,
       status: 401,
-      error: "Kunci autentikasi perangkat (device key) tidak valid.",
+      error: INVALID_CREDENTIALS_ERROR,
     };
   }
 
@@ -98,11 +122,14 @@ export async function authenticateEsp32Device(
     .eq("device_id", device.id)
     .maybeSingle();
 
+  const { api_key_hash: _omitted, ...safeDevice } = device;
+  void _omitted;
+
   return {
     ok: true,
     admin,
     device: {
-      ...(device as Omit<AuthenticatedDeviceRecord, "settings">),
+      ...(safeDevice as Omit<AuthenticatedDeviceRecord, "settings">),
       settings: (settings as DeviceSettings | null) ?? null,
     },
   };

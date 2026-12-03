@@ -1,12 +1,19 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { isSupabasePublicConfigured } from "@/lib/supabase/env";
+import { createAdminSupabaseClient } from "@/lib/supabase/admin";
+import {
+  isSupabaseAdminConfigured,
+  isSupabasePublicConfigured,
+} from "@/lib/supabase/env";
 import { updateSettingsSchema } from "@/lib/iot/validation";
 
 export async function PATCH(request: NextRequest) {
-  if (!isSupabasePublicConfigured()) {
+  if (!isSupabasePublicConfigured() || !isSupabaseAdminConfigured()) {
     return NextResponse.json(
-      { error: "Konfigurasi Supabase belum tersedia." },
+      {
+        error:
+          "Konfigurasi Supabase (termasuk SUPABASE_SERVICE_ROLE_KEY) belum lengkap pada server.",
+      },
       { status: 503 }
     );
   }
@@ -40,7 +47,7 @@ export async function PATCH(request: NextRequest) {
 
   const payload = parsed.data;
 
-  // Pastikan perangkat dimiliki pengguna ini
+  // Verifikasi kepemilikan perangkat menggunakan sesi pengguna
   const { data: ownedDevice, error: deviceErr } = await supabase
     .from("devices")
     .select("id, name, device_code")
@@ -55,7 +62,41 @@ export async function PATCH(request: NextRequest) {
     );
   }
 
-  const { data: existingSettings } = await supabase
+  const admin = createAdminSupabaseClient();
+
+  // Jalankan pembaruan konfigurasi secara transaksional atomik (migrasi 002)
+  const { data: rpcSettings, error: rpcError } = await admin.rpc(
+    "update_device_settings_atomic",
+    {
+      p_device_id: ownedDevice.id,
+      p_warning_distance_cm: payload.warning_distance_cm,
+      p_danger_distance_cm: payload.danger_distance_cm,
+      p_telemetry_interval_ms: payload.telemetry_interval_ms ?? null,
+      p_heartbeat_timeout_seconds: payload.heartbeat_timeout_seconds ?? null,
+    }
+  );
+
+  if (!rpcError && rpcSettings) {
+    return NextResponse.json({
+      settings: rpcSettings,
+      message:
+        "Pengaturan tersimpan di server. Status akan berubah menjadi Tersinkronisasi setelah ESP32 menerima dan mengonfirmasi konfigurasi ini.",
+    });
+  }
+
+  // Fallback jika migrasi 002 belum diterapkan pada proyek Supabase
+  const isMissingFunction =
+    rpcError?.code === "PGRST202" ||
+    rpcError?.message?.includes("update_device_settings_atomic");
+
+  if (!isMissingFunction && rpcError) {
+    return NextResponse.json(
+      { error: `Gagal menyimpan pengaturan perangkat: ${rpcError.message}` },
+      { status: 500 }
+    );
+  }
+
+  const { data: existingSettings } = await admin
     .from("device_settings")
     .select("*")
     .eq("device_id", ownedDevice.id)
@@ -63,7 +104,7 @@ export async function PATCH(request: NextRequest) {
 
   const nextVersion = (existingSettings?.config_version ?? 0) + 1;
 
-  const { data: updatedSettings, error: updateErr } = await supabase
+  const { data: updatedSettings, error: updateErr } = await admin
     .from("device_settings")
     .upsert(
       {
@@ -93,7 +134,7 @@ export async function PATCH(request: NextRequest) {
     );
   }
 
-  await supabase.from("device_events").insert({
+  await admin.from("device_events").insert({
     device_id: ownedDevice.id,
     event_type: "config_updated",
     severity: "info",

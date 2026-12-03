@@ -20,19 +20,15 @@ export const DEFAULT_HEARTBEAT_TIMEOUT_SECONDS = 30;
 export const HARDWARE_SPECIFICATIONS = [
   {
     component: "ESP32 DevKit",
-    role: "Mikrokontroler utama & konektivitas Wi-Fi",
+    role: "Mikrokontroler utama & konektivitas Wi-Fi (Arduino Core 3.x)",
   },
   {
-    component: "Sensor Ultrasonik HC-SR04",
-    role: "Deteksi jarak halangan (satuan sentimeter)",
+    component: "Sensor Ultrasonik HC-SR04 (1 Unit)",
+    role: "Deteksi jarak halangan 2–400 cm (TRIG GPIO 5, ECHO GPIO 4 + pembagi tegangan)",
   },
   {
-    component: "Buzzer",
-    role: "Peringatan suara lokal yang dikendalikan langsung oleh ESP32",
-  },
-  {
-    component: "Transistor NPN 2N2222 (opsional)",
-    role: "Pengendali arus buzzer sesuai konfigurasi rangkaian",
+    component: "Buzzer (1 Unit)",
+    role: "Peringatan suara lokal berbasis PWM LEDC pada GPIO 17 (tetap aktif tanpa Wi-Fi)",
   },
   {
     component: "Baterai 18650 3,7 V",
@@ -55,7 +51,7 @@ export function isSensorReadingValid(
   if (sensorStatus !== "normal") return false;
   if (distanceCm === null || distanceCm === undefined) return false;
   const numeric = Number(distanceCm);
-  return Number.isFinite(numeric) && numeric >= 2 && numeric <= 450;
+  return Number.isFinite(numeric) && numeric >= 2 && numeric <= 400;
 }
 
 export function evaluateObstacleLevel(
@@ -242,6 +238,7 @@ export function getEventTypeLabel(type: EventType): string {
     sensor_recovered: "Sensor HC-SR04 Pulih",
     config_updated: "Konfigurasi Diubah",
     config_synced: "Konfigurasi Diterima ESP32",
+    config_sync_failed: "Sinkronisasi Konfigurasi Gagal",
   };
   return labels[type] ?? type;
 }

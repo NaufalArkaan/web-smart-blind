@@ -103,21 +103,46 @@ export default function SettingsPage() {
     }
   }, [profile]);
 
+  const selectedDeviceId = selectedDevice?.id ?? null;
+  const selectedDeviceName = selectedDevice?.name ?? "";
+  const settingsObj = selectedDevice?.device_settings ?? null;
+  const settingsVersion = settingsObj?.config_version ?? 0;
+  const settingsWarning = settingsObj?.warning_distance_cm ?? DEFAULT_WARNING_DISTANCE_CM;
+  const settingsDanger = settingsObj?.danger_distance_cm ?? DEFAULT_DANGER_DISTANCE_CM;
+  const settingsInterval =
+    settingsObj?.telemetry_interval_ms ?? DEFAULT_TELEMETRY_INTERVAL_MS;
+  const settingsTimeout =
+    settingsObj?.heartbeat_timeout_seconds ?? DEFAULT_HEARTBEAT_TIMEOUT_SECONDS;
+
+  // Reset state spesifik perangkat (rotatedKey, confirmDelete) HANYA saat ganti perangkat,
+  // bukan setiap kali telemetri Realtime memperbarui selectedDevice.
   useEffect(() => {
-    if (selectedDevice) {
-      setDeviceName(selectedDevice.name);
-      const s = selectedDevice.device_settings;
-      setWarningDist(String(s?.warning_distance_cm ?? DEFAULT_WARNING_DISTANCE_CM));
-      setDangerDist(String(s?.danger_distance_cm ?? DEFAULT_DANGER_DISTANCE_CM));
-      setTelemetryMs(String(s?.telemetry_interval_ms ?? DEFAULT_TELEMETRY_INTERVAL_MS));
-      setTimeoutSec(
-        String(s?.heartbeat_timeout_seconds ?? DEFAULT_HEARTBEAT_TIMEOUT_SECONDS)
-      );
-      setRotatedKey(null);
-      setConfirmDelete(false);
-      setSettingsError(null);
+    setRotatedKey(null);
+    setConfirmDelete(false);
+    setSettingsError(null);
+  }, [selectedDeviceId]);
+
+  useEffect(() => {
+    if (selectedDeviceId) {
+      setDeviceName(selectedDeviceName);
     }
-  }, [selectedDevice]);
+  }, [selectedDeviceId, selectedDeviceName]);
+
+  useEffect(() => {
+    if (selectedDeviceId) {
+      setWarningDist(String(settingsWarning));
+      setDangerDist(String(settingsDanger));
+      setTelemetryMs(String(settingsInterval));
+      setTimeoutSec(String(settingsTimeout));
+    }
+  }, [
+    selectedDeviceId,
+    settingsVersion,
+    settingsWarning,
+    settingsDanger,
+    settingsInterval,
+    settingsTimeout,
+  ]);
 
   useEffect(() => {
     fetch("/api/health", { cache: "no-store" })
@@ -223,8 +248,25 @@ export default function SettingsPage() {
     const interval = Number(telemetryMs);
     const timeout = Number(timeoutSec);
 
+    if (!Number.isInteger(w) || !Number.isInteger(d) || w < 20 || w > 400 || d < 10 || d > 300) {
+      setSettingsError(
+        "Batas waspada harus 20–400 cm dan batas bahaya harus 10–300 cm (bilangan bulat)."
+      );
+      return;
+    }
+
     if (d >= w) {
       setSettingsError("Batas bahaya harus lebih kecil daripada batas peringatan.");
+      return;
+    }
+
+    if (!Number.isInteger(interval) || interval < 500 || interval > 60000) {
+      setSettingsError("Interval pengiriman harus antara 500 hingga 60000 ms.");
+      return;
+    }
+
+    if (!Number.isInteger(timeout) || timeout < 10 || timeout > 300) {
+      setSettingsError("Batas timeout offline harus antara 10 hingga 300 detik.");
       return;
     }
 
@@ -327,7 +369,20 @@ export default function SettingsPage() {
         setConfirmDelete(false);
         showToast({ title: "Perangkat dihapus permanen", variant: "info" });
         await refreshAll();
+      } else {
+        const errJson = (await res.json().catch(() => ({}))) as { error?: string };
+        showToast({
+          title: "Gagal menghapus perangkat",
+          description: errJson.error || "Terjadi kesalahan pada server.",
+          variant: "error",
+        });
       }
+    } catch {
+      showToast({
+        title: "Gagal terhubung ke server",
+        description: "Perangkat belum dihapus.",
+        variant: "error",
+      });
     } finally {
       setDeleting(false);
     }

@@ -14,6 +14,8 @@ export const sensorStatusSchema = z.enum([
   "error",
 ]);
 
+export const uuidSchema = z.string().uuid("ID perangkat tidak valid");
+
 export const telemetryPayloadSchema = z.object({
   device_id: z
     .string()
@@ -31,6 +33,7 @@ export const telemetryPayloadSchema = z.object({
   sensor_status: sensorStatusSchema,
   wifi_status: wifiStatusSchema.default("connected"),
   firmware_version: z.string().trim().max(32).optional(),
+  timestamp: z.union([z.string().trim().max(64), z.number().nonnegative()]).optional(),
 });
 
 export type TelemetryPayload = z.infer<typeof telemetryPayloadSchema>;

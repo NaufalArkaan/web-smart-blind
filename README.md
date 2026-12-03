@@ -5,9 +5,9 @@ Aplikasi web monitoring real-time untuk perangkat **Smart Blind Stick** berbasis
 ## Ruang Lingkup Hardware (Aturan Spesifikasi)
 
 Sesuai `dokumen_spesifikasi_smart_blind_stick.md`, perangkat Smart Blind Stick hanya menggunakan:
-- **ESP32 DevKit** (mikrokontroler & Wi-Fi)
-- **Sensor Ultrasonik HC-SR04** (deteksi jarak halangan dalam cm)
-- **Buzzer** (+ opsional **Transistor NPN 2N2222** sebagai pengendali arus)
+- **ESP32 DevKit** (mikrokontroler & Wi-Fi, Arduino Core 3.x)
+- **Sensor Ultrasonik HC-SR04 (1 unit)** — TRIG `GPIO 5`, ECHO `GPIO 4` (dengan pembagi tegangan)
+- **Buzzer (1 unit)** — `GPIO 17` (dikendalikan via PWM LEDC `ledcAttach()` & `ledcWriteTone()`)
 - **Baterai 18650 3,7 V**, **TP4056**, dan **Step-up Converter 5 V**
 
 Aplikasi **tidak** menyertakan fitur GPS tracking, motor getar, dioda 1N4007, ataupun indikator persentase baterai. Buzzer dikendalikan secara lokal pada firmware ESP32 agar tetap bekerja tanpa bergantung pada koneksi Wi-Fi atau website.
@@ -39,8 +39,9 @@ Aplikasi **tidak** menyertakan fitur GPS tracking, motor getar, dioda 1N4007, at
 
 ## Migrasi Database Supabase
 
-Buka **Supabase Dashboard → SQL Editor**, lalu jalankan isi file:
+Buka **Supabase Dashboard → SQL Editor**, lalu jalankan secara berurutan isi file:
 - `supabase/migrations/001_initial_schema.sql`
+- `supabase/migrations/002_security_hardening_and_sync.sql`
 
 Migrasi tersebut akan membuat:
 - Tabel `profiles`, `devices`, `device_settings`, `sensor_readings`, dan `device_events`
@@ -50,8 +51,12 @@ Migrasi tersebut akan membuat:
 
 ## Menjalankan Aplikasi
 
+Panduan lengkap menyalakan, menguji, dan mematikan sistem tersedia di `PANDUAN_MENJALANKAN.md`.
+
 ```bash
-pnpm dev
+pnpm dev -H 0.0.0.0
+# atau jika menggunakan npm:
+npm run dev -- -H 0.0.0.0
 ```
 
 Buka `http://localhost:3000`, daftar akun pendamping pada `/register`, lalu daftarkan perangkat ESP32 (misalnya kode `ESP32-001`) untuk memperoleh **Device API Key**.

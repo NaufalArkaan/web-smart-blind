@@ -69,10 +69,16 @@ export async function POST(request: NextRequest) {
   const isCriticalTransition =
     !wasOnline || buzzerChanged || sensorStatusChanged || levelChanged;
 
-  // Perlindungan agar database tidak dibebani jika ESP32 mengirim terlalu sering
-  const lastSeenMs = device.last_seen_at ? new Date(device.last_seen_at).getTime() : 0;
-  const elapsedMs = lastSeenMs ? now.getTime() - lastSeenMs : Infinity;
-  const shouldThrottleReading = !isCriticalTransition && elapsedMs < Math.max(500, minIntervalMs - 150);
+  // Perlindungan agar database tidak dibebani jika ESP32 mengirim terlalu sering.
+  // Bandingkan terhadap waktu penyimpanan reading terakhir (last_reading_saved_at),
+  // BUKAN last_seen_at agar tidak terjadi starvation ketika request di-throttle atau heartbeat masuk.
+  const lastSavedMs = device.last_reading_saved_at
+    ? new Date(device.last_reading_saved_at).getTime()
+    : 0;
+  const elapsedSinceSavedMs = lastSavedMs ? now.getTime() - lastSavedMs : Infinity;
+  const shouldThrottleReading =
+    !isCriticalTransition &&
+    elapsedSinceSavedMs < Math.max(500, minIntervalMs - 150);
 
   // Update ringkasan perangkat saat ini
   const { error: updateDeviceError } = await admin
@@ -85,6 +91,7 @@ export async function POST(request: NextRequest) {
       last_buzzer_active: payload.buzzer_active,
       last_obstacle_level: obstacleLevel,
       last_seen_at: nowIso,
+      ...(!shouldThrottleReading ? { last_reading_saved_at: nowIso } : {}),
       ...(payload.firmware_version
         ? { firmware_version: payload.firmware_version }
         : {}),
@@ -237,7 +244,12 @@ export async function POST(request: NextRequest) {
   }
 
   if (eventsToInsert.length > 0) {
-    await admin.from("device_events").insert(eventsToInsert);
+    const { error: eventsError } = await admin
+      .from("device_events")
+      .insert(eventsToInsert);
+    if (eventsError) {
+      console.error("[/api/iot/telemetry] Gagal mencatat device_events:", eventsError.message);
+    }
   }
 
   // Sertakan konfigurasi terbaru agar ESP32 dapat melakukan sinkronisasi dua arah

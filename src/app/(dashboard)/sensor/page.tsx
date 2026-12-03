@@ -57,12 +57,15 @@ export default function SensorMonitoringPage() {
   const { showToast } = useToast();
 
   const settings = selectedDevice?.device_settings;
-  const [warningVal, setWarningVal] = useState<number>(
-    settings?.warning_distance_cm ?? DEFAULT_WARNING_DISTANCE_CM
-  );
-  const [dangerVal, setDangerVal] = useState<number>(
-    settings?.danger_distance_cm ?? DEFAULT_DANGER_DISTANCE_CM
-  );
+  const selectedDeviceId = selectedDevice?.id ?? null;
+  const settingsVersion = settings?.config_version ?? 0;
+  const settingsWarning = settings?.warning_distance_cm ?? DEFAULT_WARNING_DISTANCE_CM;
+  const settingsDanger = settings?.danger_distance_cm ?? DEFAULT_DANGER_DISTANCE_CM;
+
+  const [warningVal, setWarningVal] = useState<number>(settingsWarning);
+  const [dangerVal, setDangerVal] = useState<number>(settingsDanger);
+  const [warningDraft, setWarningDraft] = useState<string>(String(settingsWarning));
+  const [dangerDraft, setDangerDraft] = useState<string>(String(settingsDanger));
   const [saving, setSaving] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: "info" | "error";
@@ -70,11 +73,13 @@ export default function SensorMonitoringPage() {
   } | null>(null);
 
   useEffect(() => {
-    if (settings) {
-      setWarningVal(settings.warning_distance_cm);
-      setDangerVal(settings.danger_distance_cm);
+    if (selectedDeviceId) {
+      setWarningVal(settingsWarning);
+      setDangerVal(settingsDanger);
+      setWarningDraft(String(settingsWarning));
+      setDangerDraft(String(settingsDanger));
     }
-  }, [settings]);
+  }, [selectedDeviceId, settingsVersion, settingsWarning, settingsDanger]);
 
   if (!supabaseConfigured && !demoMode) {
     return <SupabaseSetupState onEnableDemo={() => setDemoMode(true)} />;
@@ -110,18 +115,24 @@ export default function SensorMonitoringPage() {
     Number(selectedDevice.last_distance_cm) <= activeWarning;
 
   const handleWarningChange = (nextW: number) => {
-    const clamped = Math.max(20, Math.min(400, nextW));
+    const clamped = Math.max(20, Math.min(400, Math.round(nextW)));
     setWarningVal(clamped);
+    setWarningDraft(String(clamped));
     if (dangerVal >= clamped) {
-      setDangerVal(Math.max(10, clamped - 10));
+      const nextD = Math.max(10, clamped - 10);
+      setDangerVal(nextD);
+      setDangerDraft(String(nextD));
     }
   };
 
   const handleDangerChange = (nextD: number) => {
-    const clamped = Math.max(10, Math.min(300, nextD));
+    const clamped = Math.max(10, Math.min(300, Math.round(nextD)));
     setDangerVal(clamped);
+    setDangerDraft(String(clamped));
     if (clamped >= warningVal) {
-      setWarningVal(Math.min(400, clamped + 10));
+      const nextW = Math.min(400, clamped + 10);
+      setWarningVal(nextW);
+      setWarningDraft(String(nextW));
     }
   };
 
@@ -352,6 +363,8 @@ export default function SensorMonitoringPage() {
                   onClick={() => {
                     setWarningVal(preset.warning);
                     setDangerVal(preset.danger);
+                    setWarningDraft(String(preset.warning));
+                    setDangerDraft(String(preset.danger));
                   }}
                   className={cn(
                     "rounded-lg border px-2.5 py-1.5 text-xs font-medium transition active:scale-95",
@@ -379,8 +392,19 @@ export default function SensorMonitoringPage() {
                     type="number"
                     min={20}
                     max={400}
-                    value={warningVal}
-                    onChange={(e) => handleWarningChange(Number(e.target.value) || 20)}
+                    value={warningDraft}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setWarningDraft(raw);
+                      const parsed = Number(raw);
+                      if (raw !== "" && Number.isFinite(parsed) && parsed >= 20 && parsed <= 400) {
+                        setWarningVal(Math.round(parsed));
+                      }
+                    }}
+                    onBlur={() => {
+                      const parsed = Number(warningDraft);
+                      handleWarningChange(Number.isFinite(parsed) ? parsed : activeWarning);
+                    }}
                     className="w-18 rounded-md border border-slate-300 px-2 py-1 text-right font-mono text-xs font-semibold text-amber-800 focus:border-cyan-600 focus:outline-none"
                   />
                   <span className="text-slate-500">cm</span>
@@ -390,9 +414,9 @@ export default function SensorMonitoringPage() {
                 type="range"
                 aria-label="Slider batas jarak waspada"
                 min={20}
-                max={300}
+                max={400}
                 step={5}
-                value={Math.min(300, warningVal)}
+                value={warningVal}
                 onChange={(e) => handleWarningChange(Number(e.target.value))}
                 className="h-2 w-full cursor-pointer accent-amber-500"
               />
@@ -410,8 +434,19 @@ export default function SensorMonitoringPage() {
                     type="number"
                     min={10}
                     max={300}
-                    value={dangerVal}
-                    onChange={(e) => handleDangerChange(Number(e.target.value) || 10)}
+                    value={dangerDraft}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setDangerDraft(raw);
+                      const parsed = Number(raw);
+                      if (raw !== "" && Number.isFinite(parsed) && parsed >= 10 && parsed <= 300) {
+                        setDangerVal(Math.round(parsed));
+                      }
+                    }}
+                    onBlur={() => {
+                      const parsed = Number(dangerDraft);
+                      handleDangerChange(Number.isFinite(parsed) ? parsed : activeDanger);
+                    }}
                     className="w-18 rounded-md border border-slate-300 px-2 py-1 text-right font-mono text-xs font-semibold text-red-700 focus:border-cyan-600 focus:outline-none"
                   />
                   <span className="text-slate-500">cm</span>
@@ -421,9 +456,9 @@ export default function SensorMonitoringPage() {
                 type="range"
                 aria-label="Slider batas jarak bahaya"
                 min={10}
-                max={200}
+                max={300}
                 step={5}
-                value={Math.min(200, dangerVal)}
+                value={dangerVal}
                 onChange={(e) => handleDangerChange(Number(e.target.value))}
                 className="h-2 w-full cursor-pointer accent-red-600"
               />

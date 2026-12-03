@@ -1,20 +1,35 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { isSupabasePublicConfigured } from "@/lib/supabase/env";
+import { createAdminSupabaseClient } from "@/lib/supabase/admin";
+import {
+  isSupabaseAdminConfigured,
+  isSupabasePublicConfigured,
+} from "@/lib/supabase/env";
 import { generateDeviceApiKey } from "@/lib/iot/security";
+import { uuidSchema } from "@/lib/iot/validation";
 
 export async function POST(
   _request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  if (!isSupabasePublicConfigured()) {
+  if (!isSupabasePublicConfigured() || !isSupabaseAdminConfigured()) {
     return NextResponse.json(
-      { error: "Konfigurasi Supabase belum tersedia." },
+      {
+        error:
+          "Konfigurasi Supabase (termasuk SUPABASE_SERVICE_ROLE_KEY) belum lengkap pada server.",
+      },
       { status: 503 }
     );
   }
 
   const { id } = await context.params;
+  if (!uuidSchema.safeParse(id).success) {
+    return NextResponse.json(
+      { error: "Format ID perangkat tidak valid." },
+      { status: 400 }
+    );
+  }
+
   const supabase = await createServerSupabaseClient();
   const {
     data: { user },
@@ -24,34 +39,67 @@ export async function POST(
     return NextResponse.json({ error: "Autentikasi diperlukan." }, { status: 401 });
   }
 
-  const { plainKey, keyHash, keyPrefix } = generateDeviceApiKey();
-
-  const { data, error } = await supabase
+  // Pastikan perangkat dimiliki pengguna ini
+  const { data: ownedDevice, error: ownedErr } = await supabase
     .from("devices")
-    .update({
-      api_key_hash: keyHash,
-      api_key_prefix: keyPrefix,
-    })
+    .select("id, device_code")
     .eq("id", id)
     .eq("user_id", user.id)
-    .select("id, device_code, api_key_prefix")
     .maybeSingle();
 
-  if (error) {
-    return NextResponse.json(
-      { error: `Gagal memperbarui kunci perangkat: ${error.message}` },
-      { status: 500 }
-    );
-  }
-
-  if (!data) {
+  if (ownedErr || !ownedDevice) {
     return NextResponse.json({ error: "Perangkat tidak ditemukan." }, { status: 404 });
   }
 
+  const admin = createAdminSupabaseClient();
+  const { plainKey, keyHash, keyPrefix } = generateDeviceApiKey();
+
+  // Simpan hash di device_credentials (migrasi 002)
+  const { error: credErr } = await admin.from("device_credentials").upsert(
+    {
+      device_id: ownedDevice.id,
+      api_key_hash: keyHash,
+    },
+    { onConflict: "device_id" }
+  );
+
+  if (credErr) {
+    // Fallback jika tabel device_credentials belum ada (migrasi 002 belum dijalankan)
+    const { error: legacyErr } = await admin
+      .from("devices")
+      .update({
+        api_key_hash: keyHash,
+        api_key_prefix: keyPrefix,
+      })
+      .eq("id", ownedDevice.id);
+
+    if (legacyErr) {
+      return NextResponse.json(
+        { error: `Gagal memperbarui kunci perangkat: ${legacyErr.message}` },
+        { status: 500 }
+      );
+    }
+  } else {
+    const { error: prefixErr } = await admin
+      .from("devices")
+      .update({
+        api_key_prefix: keyPrefix,
+        api_key_hash: null,
+      })
+      .eq("id", ownedDevice.id);
+
+    if (prefixErr) {
+      return NextResponse.json(
+        { error: `Gagal memperbarui prefix kunci perangkat: ${prefixErr.message}` },
+        { status: 500 }
+      );
+    }
+  }
+
   return NextResponse.json({
-    device_id: data.id,
-    device_code: data.device_code,
-    api_key_prefix: data.api_key_prefix,
+    device_id: ownedDevice.id,
+    device_code: ownedDevice.device_code,
+    api_key_prefix: keyPrefix,
     api_key: plainKey,
     notice:
       "Device API Key baru telah dibuat. Perbarui kunci pada firmware ESP32 agar komunikasi tetap berjalan.",

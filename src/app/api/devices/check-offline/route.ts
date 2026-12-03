@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { isSupabasePublicConfigured } from "@/lib/supabase/env";
+import { createAdminSupabaseClient } from "@/lib/supabase/admin";
+import {
+  isSupabaseAdminConfigured,
+  isSupabasePublicConfigured,
+} from "@/lib/supabase/env";
 import { computeDeviceOnline } from "@/lib/iot/domain";
 import type { DeviceSettings } from "@/types/database";
 
@@ -10,7 +14,7 @@ import type { DeviceSettings } from "@/types/database";
  * dan mencatat event device_offline ke riwayat aktivitas.
  */
 export async function POST() {
-  if (!isSupabasePublicConfigured()) {
+  if (!isSupabasePublicConfigured() || !isSupabaseAdminConfigured()) {
     return NextResponse.json({ checked: 0, markedOffline: [] });
   }
 
@@ -25,7 +29,9 @@ export async function POST() {
 
   const { data: devices, error } = await supabase
     .from("devices")
-    .select("id, device_code, name, is_online, last_seen_at, device_settings(heartbeat_timeout_seconds)")
+    .select(
+      "id, device_code, name, is_online, last_seen_at, device_settings(heartbeat_timeout_seconds)"
+    )
     .eq("user_id", user.id)
     .eq("is_online", true);
 
@@ -36,29 +42,38 @@ export async function POST() {
     );
   }
 
+  const admin = createAdminSupabaseClient();
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const markedOffline: string[] = [];
 
   for (const device of devices) {
     const rawSettings = Array.isArray(device.device_settings)
-      ? (device.device_settings[0] as Pick<DeviceSettings, "heartbeat_timeout_seconds"> | undefined)
-      : (device.device_settings as Pick<DeviceSettings, "heartbeat_timeout_seconds"> | null);
+      ? (device.device_settings[0] as
+          | Pick<DeviceSettings, "heartbeat_timeout_seconds">
+          | undefined)
+      : (device.device_settings as Pick<
+          DeviceSettings,
+          "heartbeat_timeout_seconds"
+        > | null);
 
     const stillOnline = computeDeviceOnline(device, rawSettings, nowMs);
     if (!stillOnline) {
-      const { error: updateErr } = await supabase
+      const { data: updated, error: updateErr } = await admin
         .from("devices")
         .update({
           is_online: false,
           wifi_status: "disconnected",
         })
         .eq("id", device.id)
-        .eq("is_online", true);
+        .eq("user_id", user.id)
+        .eq("is_online", true)
+        .select("id")
+        .maybeSingle();
 
-      if (!updateErr) {
+      if (!updateErr && updated) {
         markedOffline.push(device.id);
-        await supabase.from("device_events").insert({
+        await admin.from("device_events").insert({
           device_id: device.id,
           event_type: "device_offline",
           severity: "warning",

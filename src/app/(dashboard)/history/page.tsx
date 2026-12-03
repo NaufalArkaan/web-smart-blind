@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -34,6 +34,7 @@ const EVENT_FILTER_OPTIONS: Array<{ value: "all" | EventType; label: string }> =
   { value: "sensor_recovered", label: "Sensor Pulih" },
   { value: "config_updated", label: "Konfigurasi Diubah" },
   { value: "config_synced", label: "Konfigurasi Diterima ESP32" },
+  { value: "config_sync_failed", label: "Sinkronisasi Konfigurasi Gagal" },
 ];
 
 const QUICK_CHIPS: Array<{ value: "all" | EventType; label: string }> = [
@@ -84,9 +85,25 @@ export default function ActivityHistoryPage() {
   const [data, setData] = useState<HistoryQueryResponse | null>(null);
   const [fetching, setFetching] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  const lastSeenRealtimeIdRef = useRef<number | undefined>(undefined);
+  const selectedDeviceId = selectedDevice?.id ?? null;
+
+  // Reset pagination ke halaman 1 saat pengguna mengganti perangkat
+  useEffect(() => {
+    setPage(1);
+    lastSeenRealtimeIdRef.current = undefined;
+  }, [selectedDeviceId]);
 
   const fetchHistory = useCallback(async () => {
     if (!selectedDevice) return;
+
+    // Gunakan batas tanggal berdasarkan zona waktu lokal browser (mis. WIB UTC+7)
+    const localStartIso = startDate
+      ? new Date(`${startDate}T00:00:00`).toISOString()
+      : null;
+    const localEndIso = endDate
+      ? new Date(`${endDate}T23:59:59.999`).toISOString()
+      : null;
 
     if (demoMode) {
       const pageSize = 15;
@@ -99,13 +116,11 @@ export default function ActivityHistoryPage() {
           return false;
         }
         const evTime = new Date(ev.occurred_at).getTime();
-        if (startDate) {
-          const startMs = new Date(`${startDate}T00:00:00.000Z`).getTime();
-          if (evTime < startMs) return false;
+        if (localStartIso) {
+          if (evTime < new Date(localStartIso).getTime()) return false;
         }
-        if (endDate) {
-          const endMs = new Date(`${endDate}T23:59:59.999Z`).getTime();
-          if (evTime > endMs) return false;
+        if (localEndIso) {
+          if (evTime > new Date(localEndIso).getTime()) return false;
         }
         return true;
       });
@@ -138,8 +153,8 @@ export default function ActivityHistoryPage() {
       });
       if (eventType !== "all") params.set("eventType", eventType);
       if (appliedSearch) params.set("search", appliedSearch);
-      if (startDate) params.set("startDate", startDate);
-      if (endDate) params.set("endDate", endDate);
+      if (localStartIso) params.set("startIso", localStartIso);
+      if (localEndIso) params.set("endIso", localEndIso);
 
       const res = await fetch(`/api/history?${params.toString()}`, {
         cache: "no-store",
@@ -177,8 +192,17 @@ export default function ActivityHistoryPage() {
 
   const latestRealtimeEventId = recentEvents[0]?.id;
   useEffect(() => {
-    if (latestRealtimeEventId && page === 1) {
-      void fetchHistory();
+    if (latestRealtimeEventId === undefined) return;
+    if (lastSeenRealtimeIdRef.current === undefined) {
+      // Hindari double fetch pada render pertama
+      lastSeenRealtimeIdRef.current = latestRealtimeEventId;
+      return;
+    }
+    if (latestRealtimeEventId !== lastSeenRealtimeIdRef.current) {
+      lastSeenRealtimeIdRef.current = latestRealtimeEventId;
+      if (page === 1) {
+        void fetchHistory();
+      }
     }
   }, [latestRealtimeEventId, page, fetchHistory]);
 

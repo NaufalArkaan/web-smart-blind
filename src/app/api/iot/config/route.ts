@@ -31,9 +31,14 @@ export async function GET(request: NextRequest) {
 
   const { device } = auth;
   const settings = device.settings;
+  const nowIso = new Date().toISOString();
+  const configVersion = settings?.config_version ?? 1;
+  const syncedVersion = settings?.synced_config_version ?? 0;
 
   return NextResponse.json({
     ok: true,
+    server_time: nowIso,
+    config_pending: configVersion > syncedVersion,
     config: {
       device_id: device.device_code,
       warning_distance_cm:
@@ -44,7 +49,7 @@ export async function GET(request: NextRequest) {
         settings?.telemetry_interval_ms ?? DEFAULT_TELEMETRY_INTERVAL_MS,
       heartbeat_timeout_seconds:
         settings?.heartbeat_timeout_seconds ?? DEFAULT_HEARTBEAT_TIMEOUT_SECONDS,
-      config_version: settings?.config_version ?? 1,
+      config_version: configVersion,
       sync_status: settings?.sync_status ?? "pending",
     },
   });

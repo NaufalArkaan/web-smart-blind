@@ -43,6 +43,11 @@ export async function POST(request: NextRequest) {
   const nowIso = now.toISOString();
   const wasOnline = computeDeviceOnline(device, settings, now.getTime());
 
+  const sensorInvalidUpdate =
+    payload.sensor_status && payload.sensor_status !== "normal"
+      ? { last_distance_cm: null, last_obstacle_level: "unknown" as const }
+      : {};
+
   const { error: updateError } = await admin
     .from("devices")
     .update({
@@ -50,6 +55,7 @@ export async function POST(request: NextRequest) {
       wifi_status: payload.wifi_status,
       last_seen_at: nowIso,
       ...(payload.sensor_status ? { last_sensor_status: payload.sensor_status } : {}),
+      ...sensorInvalidUpdate,
       ...(payload.buzzer_active !== undefined
         ? { last_buzzer_active: payload.buzzer_active }
         : {}),
@@ -67,17 +73,23 @@ export async function POST(request: NextRequest) {
   }
 
   if (!wasOnline) {
-    await admin.from("device_events").insert({
+    const { error: eventErr } = await admin.from("device_events").insert({
       device_id: device.id,
       event_type: "device_online",
       severity: "normal",
       message: `Perangkat ${device.name} (${device.device_code}) online melalui sinyal heartbeat.`,
-      distance_cm: device.last_distance_cm,
+      distance_cm:
+        payload.sensor_status && payload.sensor_status !== "normal"
+          ? null
+          : device.last_distance_cm,
       buzzer_active: payload.buzzer_active ?? device.last_buzzer_active,
       sensor_status: payload.sensor_status ?? device.last_sensor_status,
       wifi_status: payload.wifi_status,
       occurred_at: nowIso,
     });
+    if (eventErr) {
+      console.error("[/api/iot/heartbeat] Gagal mencatat event device_online:", eventErr.message);
+    }
   }
 
   const configVersion = settings?.config_version ?? 1;

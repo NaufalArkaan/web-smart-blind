@@ -171,7 +171,7 @@ export default function DashboardHomePage() {
                 {selectedDeviceOnline ? "ESP32 Online" : "ESP32 Offline"}
               </span>
 
-              {selectedDevice.last_buzzer_active && (
+              {selectedDeviceOnline && selectedDevice.last_buzzer_active && (
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-red-500/25 px-3 py-1 text-xs font-semibold text-white ring-1 ring-red-300/50">
                   <Volume2 className="h-3.5 w-3.5 animate-pulse" />
                   Buzzer Aktif
@@ -322,7 +322,7 @@ export default function DashboardHomePage() {
           href="/buzzer"
           className={cn(
             "group rounded-2xl border bg-white p-4 shadow-xs transition hover:-translate-y-0.5 hover:shadow-md sm:p-5",
-            selectedDevice.last_buzzer_active
+            selectedDeviceOnline && selectedDevice.last_buzzer_active
               ? "border-red-300"
               : "border-slate-200 hover:border-cyan-300"
           )}
@@ -334,12 +334,12 @@ export default function DashboardHomePage() {
             <div
               className={cn(
                 "rounded-xl p-2",
-                selectedDevice.last_buzzer_active
+                selectedDeviceOnline && selectedDevice.last_buzzer_active
                   ? "bg-red-50 text-red-600"
                   : "bg-slate-100 text-slate-500"
               )}
             >
-              {selectedDevice.last_buzzer_active ? (
+              {selectedDeviceOnline && selectedDevice.last_buzzer_active ? (
                 <Volume2 className="h-4 w-4" />
               ) : (
                 <VolumeX className="h-4 w-4" />
@@ -348,14 +348,26 @@ export default function DashboardHomePage() {
           </div>
 
           <p className="mt-2.5 text-lg font-bold text-slate-900 sm:text-2xl">
-            {selectedDevice.last_buzzer_active ? "Aktif" : "Siaga"}
+            {!selectedDeviceOnline
+              ? "Offline"
+              : selectedDevice.last_buzzer_active
+              ? "Aktif"
+              : "Siaga"}
           </p>
 
           <div className="mt-2 flex items-center justify-between gap-1">
             <StatusBadge
-              label={selectedDevice.last_buzzer_active ? "Berbunyi" : "Lokal ESP32"}
+              label={
+                !selectedDeviceOnline
+                  ? `Terakhir: ${selectedDevice.last_buzzer_active ? "Aktif" : "Siaga"}`
+                  : selectedDevice.last_buzzer_active
+                  ? "Berbunyi"
+                  : "Lokal ESP32"
+              }
               className={cn(
-                selectedDevice.last_buzzer_active
+                !selectedDeviceOnline
+                  ? "bg-slate-100 text-slate-600 border-slate-200"
+                  : selectedDevice.last_buzzer_active
                   ? "bg-red-50 text-red-700 border-red-200"
                   : "bg-emerald-50 text-emerald-700 border-emerald-200",
                 "text-[10px] sm:text-xs"

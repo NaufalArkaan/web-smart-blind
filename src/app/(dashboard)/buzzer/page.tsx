@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   Clock,
   Info,
@@ -23,6 +23,7 @@ import {
   SupabaseSetupState,
 } from "@/components/ui/States";
 import { RecentActivityList } from "@/components/events/RecentActivityList";
+import type { DeviceEvent, HistoryQueryResponse } from "@/types/database";
 
 export default function BuzzerMonitoringPage() {
   const {
@@ -40,7 +41,11 @@ export default function BuzzerMonitoringPage() {
     openRegisterModal,
   } = useMonitoring();
 
-  const buzzerEvents = useMemo(
+  const [remoteBuzzerEvents, setRemoteBuzzerEvents] = useState<DeviceEvent[] | null>(
+    null
+  );
+
+  const realtimeBuzzerEvents = useMemo(
     () =>
       recentEvents.filter(
         (ev) =>
@@ -49,6 +54,52 @@ export default function BuzzerMonitoringPage() {
       ),
     [recentEvents]
   );
+
+  const latestRealtimeBuzzerId = realtimeBuzzerEvents[0]?.id ?? null;
+
+  // Pada mode Supabase nyata, muat riwayat khusus buzzer dari /api/history agar
+  // tidak terpotong oleh batas 30 event global di MonitoringContext.
+  useEffect(() => {
+    if (demoMode || !supabaseConfigured || !selectedDevice) {
+      setRemoteBuzzerEvents(null);
+      return;
+    }
+
+    let cancelled = false;
+    const params = new URLSearchParams({
+      deviceId: selectedDevice.id,
+      eventType: "buzzer_activated,buzzer_deactivated",
+      page: "1",
+      pageSize: "20",
+    });
+
+    fetch(`/api/history?${params.toString()}`, { cache: "no-store" })
+      .then((res) => (res.ok ? (res.json() as Promise<HistoryQueryResponse>) : null))
+      .then((json) => {
+        if (!cancelled && json?.events) {
+          setRemoteBuzzerEvents(json.events);
+        }
+      })
+      .catch(() => null);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [demoMode, supabaseConfigured, selectedDevice?.id, latestRealtimeBuzzerId]);
+
+  const buzzerEvents = useMemo(() => {
+    if (demoMode || remoteBuzzerEvents === null) {
+      return realtimeBuzzerEvents;
+    }
+    const merged = new Map<number, DeviceEvent>();
+    for (const ev of realtimeBuzzerEvents) merged.set(ev.id, ev);
+    for (const ev of remoteBuzzerEvents) {
+      if (!merged.has(ev.id)) merged.set(ev.id, ev);
+    }
+    return Array.from(merged.values()).sort(
+      (a, b) => new Date(b.occurred_at).getTime() - new Date(a.occurred_at).getTime()
+    );
+  }, [demoMode, remoteBuzzerEvents, realtimeBuzzerEvents]);
 
   const lastActivationEvent = useMemo(
     () => buzzerEvents.find((ev) => ev.event_type === "buzzer_activated") ?? null,
@@ -70,7 +121,8 @@ export default function BuzzerMonitoringPage() {
   const timeoutSec =
     selectedDevice.device_settings?.heartbeat_timeout_seconds ??
     DEFAULT_HEARTBEAT_TIMEOUT_SECONDS;
-  const buzzerActive = selectedDevice.last_buzzer_active;
+  const buzzerReportedActive = selectedDevice.last_buzzer_active;
+  const buzzerActiveLive = selectedDeviceOnline && buzzerReportedActive;
   const sensorMeta = getSensorStatusMeta(selectedDevice.last_sensor_status);
 
   return (
@@ -99,7 +151,7 @@ export default function BuzzerMonitoringPage() {
       <section
         className={cn(
           "rounded-2xl border p-5 shadow-xs transition-colors sm:p-6",
-          buzzerActive
+          buzzerActiveLive
             ? "border-red-300 bg-gradient-to-r from-red-50 via-white to-white"
             : "border-slate-200 bg-white"
         )}
@@ -107,18 +159,20 @@ export default function BuzzerMonitoringPage() {
         <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-4">
             <div className="relative flex h-14 w-14 shrink-0 items-center justify-center">
-              {buzzerActive && (
+              {buzzerActiveLive && (
                 <span className="absolute inset-0 animate-ping rounded-2xl bg-red-400/35" />
               )}
               <div
                 className={cn(
                   "relative flex h-14 w-14 items-center justify-center rounded-2xl",
-                  buzzerActive
+                  !selectedDeviceOnline
+                    ? "bg-slate-100 text-slate-500 ring-1 ring-slate-200"
+                    : buzzerActiveLive
                     ? "bg-red-600 text-white shadow-md shadow-red-600/25"
                     : "bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200"
                 )}
               >
-                {buzzerActive ? (
+                {buzzerActiveLive ? (
                   <Volume2 className="h-7 w-7" />
                 ) : (
                   <VolumeX className="h-7 w-7" />
@@ -131,7 +185,11 @@ export default function BuzzerMonitoringPage() {
                 Status Aktuator Buzzer
               </span>
               <h2 className="mt-0.5 text-2xl font-bold text-slate-900">
-                {buzzerActive ? "Aktif (Berbunyi)" : "Tidak Aktif (Siaga)"}
+                {!selectedDeviceOnline
+                  ? `Offline (Terakhir: ${buzzerReportedActive ? "Aktif" : "Siaga"})`
+                  : buzzerActiveLive
+                  ? "Aktif (Berbunyi)"
+                  : "Tidak Aktif (Siaga)"}
               </h2>
               <p className="mt-0.5 text-xs text-slate-500">
                 Terakhir diperbarui{" "}
@@ -146,7 +204,7 @@ export default function BuzzerMonitoringPage() {
                 Jarak Saat Aktif
               </p>
               <p className="mt-0.5 font-mono text-base font-bold text-slate-900 tabular-nums">
-                {buzzerActive
+                {buzzerActiveLive
                   ? formatDistance(selectedDevice.last_distance_cm)
                   : lastActivationEvent?.distance_cm !== null &&
                     lastActivationEvent?.distance_cm !== undefined

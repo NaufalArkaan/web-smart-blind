@@ -204,10 +204,47 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         {!collapsed && (
           <div className="rounded-xl bg-white/5 px-3 py-2.5 text-[11px] leading-relaxed text-slate-300">
-            <p className="font-semibold text-white">Hardware Aktif</p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="font-semibold text-white">Hardware Aktif</p>
+              <span
+                className={cn(
+                  "rounded px-1.5 py-0.5 text-[10px] font-semibold",
+                  demoMode
+                    ? "bg-cyan-500/20 text-cyan-200"
+                    : supabaseConfigured
+                    ? "bg-emerald-500/20 text-emerald-200"
+                    : "bg-amber-500/20 text-amber-200"
+                )}
+              >
+                {demoMode ? "Simulasi" : supabaseConfigured ? "Live" : "Setup"}
+              </span>
+            </div>
             <p className="mt-0.5 text-slate-400">
               ESP32 DevKit · HC-SR04 · Buzzer
             </p>
+          </div>
+        )}
+
+        {isMobileDrawer && profile && supabaseConfigured && (
+          <div className="rounded-xl border border-white/10 bg-white/5 p-3">
+            <p className="truncate text-xs font-semibold text-white">
+              {profile.full_name || "Pendamping"}
+            </p>
+            <p className="truncate text-[11px] text-slate-400">
+              {profile.email || "Akun Pendamping"}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                void handleSignOut();
+              }}
+              disabled={signingOut}
+              className="mt-2.5 flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-400/30 bg-red-500/15 px-3 py-1.5 text-xs font-semibold text-red-200 transition hover:bg-red-500/25 disabled:opacity-60"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>{signingOut ? "Keluar..." : "Keluar Akun"}</span>
+            </button>
           </div>
         )}
 

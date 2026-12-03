@@ -228,6 +228,10 @@ NEXT_PUBLIC_APP_URL=http://localhost:3000`}
             <code className="rounded bg-white px-1.5 py-0.5 font-mono text-xs">
               supabase/migrations/001_initial_schema.sql
             </code>{" "}
+            diikuti{" "}
+            <code className="rounded bg-white px-1.5 py-0.5 font-mono text-xs">
+              supabase/migrations/002_security_hardening_and_sync.sql
+            </code>{" "}
             untuk membuat tabel{" "}
             <code className="font-mono text-xs">profiles</code>,{" "}
             <code className="font-mono text-xs">devices</code>,{" "}

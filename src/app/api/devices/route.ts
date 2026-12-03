@@ -1,6 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { isSupabasePublicConfigured } from "@/lib/supabase/env";
+import { createAdminSupabaseClient } from "@/lib/supabase/admin";
+import {
+  isSupabaseAdminConfigured,
+  isSupabasePublicConfigured,
+} from "@/lib/supabase/env";
 import { createDeviceSchema } from "@/lib/iot/validation";
 import { generateDeviceApiKey } from "@/lib/iot/security";
 
@@ -50,9 +54,12 @@ export async function GET() {
 }
 
 export async function POST(request: NextRequest) {
-  if (!isSupabasePublicConfigured()) {
+  if (!isSupabasePublicConfigured() || !isSupabaseAdminConfigured()) {
     return NextResponse.json(
-      { error: "Konfigurasi Supabase belum tersedia." },
+      {
+        error:
+          "Konfigurasi Supabase (termasuk SUPABASE_SERVICE_ROLE_KEY) belum lengkap pada server.",
+      },
       { status: 503 }
     );
   }
@@ -87,8 +94,10 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const admin = createAdminSupabaseClient();
+
   // Pastikan profil ada untuk foreign key devices.user_id -> profiles.id
-  await supabase.from("profiles").upsert(
+  await admin.from("profiles").upsert(
     {
       id: user.id,
       full_name:
@@ -102,47 +111,106 @@ export async function POST(request: NextRequest) {
 
   const { plainKey, keyHash, keyPrefix } = generateDeviceApiKey();
 
-  const { data: inserted, error: insertError } = await supabase
+  // Coba simpan tanpa api_key_hash pada tabel devices (sesuai migrasi 002)
+  // lalu simpan hash secara aman pada tabel server-only device_credentials.
+  let insertedId: string | null = null;
+  let storedInCredentialsTable = false;
+
+  const { data: inserted, error: insertError } = await admin
     .from("devices")
     .insert({
       user_id: user.id,
       device_code: parsed.data.device_code,
       name: parsed.data.name,
-      api_key_hash: keyHash,
+      api_key_hash: null,
       api_key_prefix: keyPrefix,
     })
     .select("id")
     .single();
 
   if (insertError) {
-    const isDuplicate = insertError.code === "23505";
-    return NextResponse.json(
-      {
-        error: isDuplicate
-          ? `Kode perangkat '${parsed.data.device_code}' sudah terdaftar.`
-          : `Gagal mendaftarkan perangkat: ${insertError.message}`,
-      },
-      { status: isDuplicate ? 409 : 500 }
-    );
+    if (insertError.code === "23505") {
+      return NextResponse.json(
+        { error: `Kode perangkat '${parsed.data.device_code}' sudah terdaftar.` },
+        { status: 409 }
+      );
+    }
+
+    // Fallback jika migrasi 002 belum diterapkan (api_key_hash masih NOT NULL)
+    if (insertError.code === "23502") {
+      const { data: fallbackInserted, error: fallbackError } = await admin
+        .from("devices")
+        .insert({
+          user_id: user.id,
+          device_code: parsed.data.device_code,
+          name: parsed.data.name,
+          api_key_hash: keyHash,
+          api_key_prefix: keyPrefix,
+        })
+        .select("id")
+        .single();
+
+      if (fallbackError) {
+        const isDuplicate = fallbackError.code === "23505";
+        return NextResponse.json(
+          {
+            error: isDuplicate
+              ? `Kode perangkat '${parsed.data.device_code}' sudah terdaftar.`
+              : `Gagal mendaftarkan perangkat: ${fallbackError.message}`,
+          },
+          { status: isDuplicate ? 409 : 500 }
+        );
+      }
+      insertedId = fallbackInserted.id;
+    } else {
+      return NextResponse.json(
+        { error: `Gagal mendaftarkan perangkat: ${insertError.message}` },
+        { status: 500 }
+      );
+    }
+  } else {
+    insertedId = inserted.id;
+    const { error: credError } = await admin
+      .from("device_credentials")
+      .insert({
+        device_id: inserted.id,
+        api_key_hash: keyHash,
+      });
+
+    if (credError) {
+      // Rollback perangkat jika gagal menyimpan kredensial hash
+      await admin.from("devices").delete().eq("id", inserted.id);
+      return NextResponse.json(
+        {
+          error: `Gagal menyimpan kredensial API key perangkat: ${credError.message}`,
+        },
+        { status: 500 }
+      );
+    }
+    storedInCredentialsTable = true;
   }
 
-  // Update batas jarak awal pada device_settings yang dibuat trigger
-  await supabase
-    .from("device_settings")
-    .upsert(
-      {
-        device_id: inserted.id,
-        warning_distance_cm: parsed.data.warning_distance_cm,
-        danger_distance_cm: parsed.data.danger_distance_cm,
-        sync_status: "pending",
-      },
-      { onConflict: "device_id" }
-    );
+  void storedInCredentialsTable;
 
-  const { data: fullDevice } = await supabase
+  // Update batas jarak awal pada device_settings yang dibuat trigger
+  const { error: settingsErr } = await admin.from("device_settings").upsert(
+    {
+      device_id: insertedId,
+      warning_distance_cm: parsed.data.warning_distance_cm,
+      danger_distance_cm: parsed.data.danger_distance_cm,
+      sync_status: "pending",
+    },
+    { onConflict: "device_id" }
+  );
+
+  if (settingsErr) {
+    console.error("[POST /api/devices] Gagal inisialisasi device_settings:", settingsErr.message);
+  }
+
+  const { data: fullDevice } = await admin
     .from("devices")
     .select(SAFE_DEVICE_SELECT)
-    .eq("id", inserted.id)
+    .eq("id", insertedId)
     .single();
 
   const rawSettings = fullDevice

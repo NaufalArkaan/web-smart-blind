@@ -16,7 +16,8 @@ export type EventType =
   | "sensor_unavailable"
   | "sensor_recovered"
   | "config_updated"
-  | "config_synced";
+  | "config_synced"
+  | "config_sync_failed";
 
 export type EventSeverity = "normal" | "warning" | "danger" | "info";
 
@@ -44,6 +45,7 @@ export interface Device {
   last_buzzer_active: boolean;
   last_obstacle_level: ObstacleLevel;
   last_seen_at: string | null;
+  last_reading_saved_at?: string | null;
   created_at: string;
   updated_at: string;
 }
