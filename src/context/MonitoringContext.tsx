@@ -102,32 +102,36 @@ export function MonitoringProvider({ children }: { children: React.ReactNode }) 
   const [demoMode, setDemoModeState] = useState<boolean>(!supabaseConfigured);
   const [demoLive, setDemoLive] = useState<boolean>(true);
 
-  const [loading, setLoading] = useState<boolean>(supabaseConfigured);
+  const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
-  const [profile, setProfile] = useState<Profile | null>(() =>
-    !supabaseConfigured ? createInitialDemoProfile() : null
-  );
-  const [devices, setDevices] = useState<DeviceWithSettings[]>(() =>
-    !supabaseConfigured ? createInitialDemoDevices() : []
-  );
-  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(() =>
-    !supabaseConfigured ? DEMO_DEVICE_ID : null
-  );
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [devices, setDevices] = useState<DeviceWithSettings[]>([]);
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [readingsByDevice, setReadingsByDevice] = useState<
     Record<string, SensorReading[]>
-  >((): Record<string, SensorReading[]> =>
-    !supabaseConfigured ? { [DEMO_DEVICE_ID]: createInitialDemoReadings() } : {}
-  );
+  >({});
   const [eventsByDevice, setEventsByDevice] = useState<
     Record<string, DeviceEvent[]>
-  >((): Record<string, DeviceEvent[]> =>
-    !supabaseConfigured ? { [DEMO_DEVICE_ID]: createInitialDemoEvents() } : {}
-  );
+  >({});
   const [realtimeState, setRealtimeState] = useState<RealtimeState>(
     supabaseConfigured ? "connecting" : "demo"
   );
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [nowMs, setNowMs] = useState<number>(0);
   const [isRegisterModalOpen, setIsRegisterModalOpen] = useState(false);
+
+  // Inisialisasi data Mode Simulasi khusus di sisi client agar tidak terjadi hydration mismatch SSR vs Client
+  useEffect(() => {
+    const now = Date.now();
+    setNowMs(now);
+    if (!supabaseConfigured) {
+      setProfile(createInitialDemoProfile());
+      setDevices(createInitialDemoDevices(now));
+      setSelectedDeviceId(DEMO_DEVICE_ID);
+      setReadingsByDevice({ [DEMO_DEVICE_ID]: createInitialDemoReadings(now) });
+      setEventsByDevice({ [DEMO_DEVICE_ID]: createInitialDemoEvents(now) });
+      setLoading(false);
+    }
+  }, [supabaseConfigured]);
 
   const nextIdRef = useRef<number>(100);
   const selectedIdRef = useRef<string | null>(selectedDeviceId);
